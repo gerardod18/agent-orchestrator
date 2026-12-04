@@ -1,0 +1,4 @@
+interface:
+  display_name: "Record Product Demo"
+  short_description: "Record and export verified product demos"
+  default_prompt: "Use $record-product-demo to record a browser walkthrough at my staging URL using the existing data and export it as an MP4."
