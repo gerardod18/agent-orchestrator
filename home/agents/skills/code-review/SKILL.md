@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: "Canonical source-code review for branches, PRs, and work in progress. Runs independent Standards and Spec passes, or one explicitly delegated axis within dev-team. Do not use for skill definitions, agent metadata, or configuration routing."
+description: "Canonical source-code review for branches, PRs, and work in progress. Runs independent Standards and Spec passes, or one explicitly delegated axis within dev-team. Do not use for skill definitions, agent metadata, or configuration routing. For PRs, also loads prior review history."
 ---
 
 # Code review
@@ -28,6 +28,8 @@ Select scope from the request, and state it in the report:
 
 Before and after each pass, verify the supplied snapshot identity with the supplied read-only command. Dev-team uses `python3 ~/.agents/dev-team/scripts/state.py snapshot --repo <root>` and supplies the state base separately from the review comparison base. For standalone work without state, capture HEAD, binary tracked and staged diffs, status, and untracked contents (including symlink targets) in a content fingerprint outside the repo. No Git mutations are needed to freeze a review: stop writers while both passes run. A changed snapshot invalidates the pass; request a new freeze. Do not report a pass if snapshot identity cannot be verified.
 
+When the target is a PR, read [PR review context](references/pr-review-context.md) completely before review and include its history packet in what is passed to leaf reviewers. Before reading files, confirm the working tree is at the pinned head, or read via `git show <sha>:<path>`; state the tree state and read method in every leaf prompt, and never read from a tree that is not at head.
+
 Validate the base and the complete selected scope before delegation. An invalid ref blocks review. A genuinely empty selected scope is reported as no changes to review, not a substantive pass.
 
 ## Find the spec and standards
@@ -35,6 +37,10 @@ Validate the base and the complete selected scope before delegation. An invalid 
 Use an explicitly supplied approved spec/plan first, including files under `~/claude-plans/`. Otherwise look for Linear/issue references in branch names and commits, use configured tracker access or repository tracker documentation when present, then look for matching local specs. Do not assume `docs/agents/issue-tracker.md` exists. If no spec is available, ask the user in standalone mode or return the missing input to the orchestrator in delegated mode. A standalone full review may report Spec as skipped when the user confirms there is no spec. Dev-team requires an approved spec and must block instead; skipped is never pass.
 
 Gather standards from root/nearest instructions, required domain/permission docs, and relevant standards documents such as `CODING_STANDARDS.md` or `CONTRIBUTING.md`. Both passes must check that new queries, mutations, endpoints, and routes use the repository backend authorization mechanism; frontend guards alone are insufficient.
+
+## Blast radius
+
+Decide whether the diff changes what a table, event or type means rather than what one path does with it. Signals: a uniqueness or ownership rule changes; the diff touches N files while the concept has readers or writers in more than 2N files; the description rejects an alternative in one sentence or names no root cause or smallest fix. When one fires, lead the report with a design verdict: the invariant that changed, the count of readers and writers at the pinned head, and whether the rejected alternative or smallest fix holds up. Give the verdict to the leaf reviewers as context. This also triggers the Impact pass (the orchestrator dispatches `mode=impact`): a design-level defect reviewed line by line yields correct findings with no floor.
 
 ## Risk and evidence before verdict
 
@@ -49,6 +55,10 @@ For follow-up reviews, read the prior finding ledger and correction diff as well
 ## Standards pass
 
 Evaluate the five quality axes against the changed source and connected code. Cite concrete evidence and the applicable rule. Distinguish documented violations from heuristic concerns. Do not restate lint/formatter diagnostics as review findings, but report missing or failed validation separately.
+
+Return a coverage ledger with one row per changed file: reviewed, generated, tool-enforced, or irrelevant to this axis, with a reason unless reviewed. Mark a file generated only after identifying its source and checking the generator relationship. For regenerated files such as lockfiles or message catalogs, list the changes the PR does not own as pruned, added, or re-identified.
+
+Reviewer priorities, always checked: validate, do not cast, at boundaries; reuse existing utilities (name the path); async correctness (every promise and error path accounted for); destructive actions (question irreversible writes when the data may still be useful); and a deletion check for tests: for each new production line described as covered, name the test that fails if the line is reverted. When the parent supplies quality-gate output (CRAP scores, dryer pairs, mutation survivors), use it as evidence for the Duplicated Code smell and for this deletion check; never run those tools yourself.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
@@ -74,6 +84,8 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Check every approved criterion, negative/edge case, exclusion, and authorization boundary against the selected snapshot and tests. Report missing or partial behavior, requirements implemented incorrectly, and behavior outside scope. Cite the exact requirement or exclusion for each finding. List requirements that cannot be verified; do not turn absent evidence into a pass or make style-only comments.
 
+Return a requirement matrix covering every requirement and every explicit out-of-scope statement: implemented, partial, missing, contradicted, or not applicable, with evidence. Add an inventory of externally observable behavior added or changed, each mapped to a requirement or flagged as possible scope expansion. When a spec requirement and a documented standard contradict, record a `conflict` (quote both, name who decides) instead of a finding. For issue-based specs, follow relations one hop and read ticket comments with QA results, decisions and scope boundaries; evidence about the built branch outranks an earlier ticket expectation.
+
 ## Impact pass
 
 Question: does the changed behavior still work through its real consumers and failure paths? Standards owns invariants and authorization; Spec owns acceptance. Impact independently exercises the call chain and does not excuse either axis from its own checks.
@@ -91,9 +103,19 @@ Question: does the changed behavior still work through its real consumers and fa
 
 **Report:** the standard report contract plus selected risks and affected paths. Only actionable findings with `file:line`, a reachable scenario, consequence and evidence. Use "not verified" instead of inventing a pass. Duplicate findings with the other axes share one issue ID; each axis keeps its own verdict.
 
+## Leads and Cleared
+
+The parent may pass at most five leads, each phrased as a question to disprove. Leads never replace the checklist or excuse a missing ledger row. Every leaf report ends with a `Cleared` list of each lead it disproved, with evidence.
+
+## Coverage audit and candidate ledger
+
+In full mode and for the orchestrator: do not aggregate while a changed file or spec row lacks a disposition; send omissions back to the relevant leaf. Keep a candidate ledger with one row per candidate, a classification (confirmed, plausible, settled-or-already-open, contradicted-or-stale, conflict) and a one-line reason. Dropped is a disposition, not a deletion. The Report contract still requires reporting every gap: only contradicted, stale or settled items may be omitted from findings, and they stay in the ledger.
+
+Try to disprove each candidate against the pinned head before confirming: read callers, search for the guard before asserting absence, trace fallbacks, use `git blame` or `git log -S` for why code exists, run the narrowest check. `plausible` cannot be blocking; blocking needs checkable evidence on the current head.
+
 ## Full-mode delegation
 
-Pass each leaf reviewer this skill's absolute path, its explicit mode, resolved base and HEAD, selected scope, snapshot identity and verification command, pre-existing changes, source paths/content, and applicable repository instructions. Have both read the skill and execute their assigned pass independently. No leaf delegates again. If parallel delegation is unavailable, disclose the limitation rather than claiming independent parallel reviews ran.
+Pass each leaf reviewer this skill's absolute path, its explicit mode, resolved base and HEAD, selected scope, snapshot identity and verification command, tree state and read method, PR history packet, blast-radius verdict, leads, pre-existing changes, source paths/content, and applicable repository instructions. Have both read the skill and execute their assigned pass independently. No leaf delegates again. If parallel delegation is unavailable, disclose the limitation rather than claiming independent parallel reviews ran.
 
 ## Report contract
 
@@ -105,6 +127,8 @@ Every leaf returns:
 - Actionable findings with stable ID, severity, exact `file:line`, violated invariant/criterion, concrete trigger and impact, evidence, and practical remedy. Separate blocking defects from non-blocking nits; identify duplicate root causes instead of inflating finding counts. Explicitly state when there are none.
 - Compact coverage evidence for applicable risk invariants, including caller paths, counterexamples, test/repro evidence and missing proof.
 - Verdict: `pass`, `fail`, or `blocked`; areas and criteria not verified, with reasons. Missing mandatory inputs or stale snapshots mean blocked. An axis not run is skipped, never pass.
+
+Tag evidence (CI checks, bot reviews, screenshots, test runs) with the SHA it ran against; evidence from a superseded head is not verification. For PRs, add a one-sentence review accounting (claims checked, candidates suppressed as settled or stale, whether any human or automated concern remains open) and say whether tests ran on the pinned head. End PR reviews with `Blockers this round: N (prior rounds: a, b, c)` from the round table.
 
 Keep findings concise without dropping material issues to meet a word limit. Report only the assigned axis to the orchestrator; it records the evidence and coordinates fixes.
 

@@ -11,6 +11,14 @@ All independent review happens here, before the first commit, push or PR. The go
 
 The implementer has run the repo's lint, format, typecheck and tests and the pattern self-check from `implement` step 4. Do not start the loop on a red gate.
 
+**Quality gate** (author side, changed files only; skip when the repo profile in `~/.agents/dev-team/profiles/` has no `quality` block). After the full gate is green the implementer runs, from the git root:
+
+- `~/tools/crapper/crapper --changed` (coverage from the profile, or `--use-existing-coverage`): fix functions with CRAP >= 10 by splitting or testing them.
+- `~/tools/dryer/dryer --changed`: remove duplicate pairs scoring >= 0.8, or record why they must stay. Never run it unscoped: it also scans `.claude/worktrees`.
+- `~/tools/mutator/mutator --changed --test-command "<quality.testCommand>"`: add a test for each survivor that reflects missing behavior (boundaries such as `>` vs `>=`, `===` vs `!==`). A `??` to `||` survivor that cannot change behavior is an equivalent mutant: note it, do not chase it. Exit 3 means survivors, not a failure of the gate.
+
+Reviewers are read-only and never run these tools. The parent records the summary (not raw output) in the ledger and passes it to Standards and Impact as evidence. Never run the tools against `main`-wide code to find old debt inside a PR.
+
 ## One round
 
 1. **Pin the snapshot.** Review base (default `main`) and HEAD plus working tree; in dev-team use `state.py snapshot`. Keep the ledger in `~/claude-plans/<repo>/review/<timestamp>.md`, never in the repository.
