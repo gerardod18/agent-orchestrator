@@ -59,7 +59,7 @@ pre{font:11px/1.5 var(--mono);background:var(--bg);border:1px solid var(--line);
 <header>
   <div>
     <h1>Agent Orchestration Map</h1>
-    <div class="sub">Policy, hooks, orchestrators, agents and skills as they exist on disk. Hover a circle to read it; click to pin.</div>
+    <div class="sub">Personal skills: physical Codex + Claude twins; shared ~/.agents aliases point to Codex. Six role contracts + the parent Lead. Hover to read; click to pin.</div>
   </div>
   <div class="tools">
     <input type="search" id="q" placeholder="Filter by name or text" aria-label="Filter nodes">
@@ -84,7 +84,7 @@ const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;'
 
 // legend
 $('#legend').innerHTML = Object.values(KIND).map(([l, v]) => `<span><i style="background:var(${v})"></i>${l}</span>`).join('') +
-  '<span><i class="dash"></i>explicit-only skill</span><span>Size = amount of instruction text</span>';
+  '<span><i class="dash"></i>explicit-only flag in at least one client</span><span>Size = amount of instruction text</span>';
 
 // layout
 const W = 1000, ROWY = [80, 205, 340, 485, 625];
@@ -107,7 +107,7 @@ const nodeEls = {};
 DATA.nodes.forEach(n => {
   const g = el('g', {class: 'node', tabindex: 0, role: 'button', 'aria-label': n.label.replace('\n', '') + ', ' + KIND[n.kind][0]}, ng);
   el('circle', {cx: n.x, cy: n.y, r: n.r, class: 'c', fill: color(n)}, g);
-  if (n.facts && /explicit/.test(n.facts.invocation || '')) el('circle', {cx: n.x, cy: n.y, r: n.r + 5, class: 'ring', stroke: color(n)}, g);
+  if (n.facts && n.facts.explicit) el('circle', {cx: n.x, cy: n.y, r: n.r + 5, class: 'ring', stroke: color(n)}, g);
   const lines = n.label.includes('\n') ? n.label.split('\n') : n.label.replace(/(.{9,15}?-)/g, '$1|').split('|').filter(Boolean);
   lines.forEach((t, i) => { const x = el('text', {x: n.x, y: n.y + n.r + 14 + i * 11}, g); x.textContent = t; });
   g.addEventListener('mouseenter', () => show(n)); g.addEventListener('focus', () => show(n));

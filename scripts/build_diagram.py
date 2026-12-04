@@ -31,9 +31,13 @@ def collect(repo):
         fm, body = front(d.read_text()); n = fm.get("name", d.parent.name)
         kind = "orchestrator" if n in ORCH else "skill"
         explicit = fm.get("disable-model-invocation") == "true"
+        metadata = d.parent / "agents/openai.yaml"
+        codex_explicit = metadata.exists() and bool(re.search(r"^\s*allow_implicit_invocation:\s*false\s*$", metadata.read_text(), re.M))
+        invocation = "SKILL.md explicit-only" if explicit else "SKILL.md has no explicit-only flag"
+        invocation += "; Codex metadata explicit-only" if codex_explicit else "; no Codex metadata restriction detected"
         extra = sorted(p.name for p in d.parent.iterdir() if p.name not in ("SKILL.md", "agents"))
         nodes[n] = dict(id=n, label=n, kind=kind, desc=fm.get("description", ""), body=clip(body),
-                        facts={"invocation": "explicit only (user-invoked)" if explicit else "model-invocable", "extra files": ", ".join(extra[:8]) + (" …" if len(extra) > 8 else "") if extra else "none"})
+                        facts={"local copies": "~/.codex/skills/" + d.parent.name + " and ~/.claude/skills/" + d.parent.name, "shared alias": "~/.agents/skills/" + d.parent.name + " → Codex", "invocation": invocation, "explicit": explicit or codex_explicit, "extra files": ", ".join(extra[:8]) + (" …" if len(extra) > 8 else "") if extra else "none"})
         text[n] = d.read_text()
     for d in sorted((home / "agent-definitions").glob("*.md")):
         fm, body = front(d.read_text()); n = fm["name"]
@@ -41,6 +45,8 @@ def collect(repo):
                         facts={"tools": fm.get("tools", ""), "model": fm.get("model", ""), "preloaded skills": ", ".join(fm.get("skills_list", [])) or "none"})
         text[n] = d.read_text(); nodes[n]["pre"] = fm.get("skills_list", [])
     for f in sorted((home / "dev-team/scripts").glob("*.py")):
+        if f.name.startswith("test_"):
+            continue
         t = f.read_text(); doc = re.search(r'"""(.*?)"""', t, re.S)
         n = f.name
         nodes[n] = dict(id=n, label=n, kind="hook", desc=(doc.group(1).strip().split("\n\n")[0] if doc else "Helper script").replace("\n", " "), body=clip(t, 2600), facts={"path": "~/.agents/dev-team/scripts/" + n})
@@ -62,7 +68,7 @@ def edges(nodes, text):
             if re.search(r"SKILLS\}\}/%s/" % re.escape(s), text[k]):
                 add(k, s, "reads")
     for k in ["policy"] + skills:
-        t = text[k]
+        t = text.get(k, "")
         for s in skills:
             if s != k and re.search(r"`%s`|skills/%s/" % (re.escape(s), re.escape(s)), t):
                 add(k, s, "references")
