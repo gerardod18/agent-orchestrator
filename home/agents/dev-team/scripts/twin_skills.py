@@ -15,11 +15,26 @@ SKIP = {'.DS_Store', '__pycache__', '.git', 'node_modules'}
 def catalog(root):
     if not root.exists():
         return {}
-    return {p.name: p for p in root.iterdir()
-            if not p.name.startswith('.') and p.name != 'synced' and (p / 'SKILL.md').is_file()}
+    result = {}
+    for p in root.iterdir():
+        if p.name.startswith('.') or p.name == 'synced':
+            continue
+        marker = p / 'SKILL.md'
+        if marker.is_file() or marker.is_symlink():
+            validate_bundle(p)
+            result[p.name] = p
+    return result
+
+
+def validate_bundle(root):
+    # Top-level aliases are supported; links inside a bundle are not portable.
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            raise ValueError(f'Nested symlink in skill bundle: {path}')
 
 
 def digest(root):
+    validate_bundle(root)
     entries = []
     for p in sorted(root.rglob('*')):
         rel = p.relative_to(root)

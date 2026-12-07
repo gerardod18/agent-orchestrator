@@ -105,12 +105,14 @@ def plan():
     hl = settings_hooks()
     hr = H / "claude/hooks.json"
     cur = json.loads(hr.read_text()) if hr.exists() else None
-    yield ("same" if cur == hl else "changed", HOME / ".claude/settings.json", hr)
+    yield ("same" if cur == hl else "repo-only" if hl is None else "changed", HOME / ".claude/settings.json", hr)
 
 
 def settings_hooks():
     path = HOME / ".claude/settings.json"
-    s = json.loads(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return None
+    s = json.loads(path.read_text())
     return json.loads(json.dumps(s.get("hooks", {})).replace(str(HOME), "{{HOME}}"))
 
 
@@ -127,11 +129,15 @@ def status():
 
 def push():
     require_parity()
+    if not twins_module().catalog(HOME / ".codex/skills"):
+        raise SystemExit("refusing export with zero personal skills")
     changes = list(plan())
     payloads = {}
     # Validate the whole export, including hooks, before changing the backup.
     for kind, local, target in changes:
         if target == H / "claude/hooks.json":
+            if kind == "repo-only":
+                continue
             data = (json.dumps(settings_hooks(), indent=2) + "\n").encode()
         elif kind in ("changed", "local-only"):
             data = enc(local.read_bytes(), local)
@@ -146,9 +152,7 @@ def push():
             target.write_bytes(payloads[target])
             if target != H / "claude/hooks.json":
                 shutil.copymode(local, target)
-        elif kind == "repo-only":
-            target.unlink()
-            print("removed from repo:", target.relative_to(REPO))
+        # Missing local entries are never an instruction to prune the portable backup.
     diagram()
     print("push done; review with `git status` then commit")
 
@@ -160,12 +164,26 @@ def backup_path(path, backup):
         shutil.move(str(path), str(saved))
 
 
+def install_path(source, target, backup):
+    """Stage beside the destination, then back up and rename without following it."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".orchestrator-stage-", dir=target.parent) as temp:
+        ready = Path(temp) / "content"
+        if source.is_symlink():
+            ready.symlink_to(os.readlink(source))
+        elif source.is_dir():
+            shutil.copytree(source, ready)
+        else:
+            shutil.copy2(source, ready)
+        backup_path(target, backup)
+        os.replace(ready, target)
+
+
 def pull():
     validate_local_roots()
     twin = twins_module()
     roots = [HOME / ".agents/skills", HOME / ".codex/skills", HOME / ".claude/skills"]
     catalogs = [twin.catalog(root) for root in roots]
-    # Restore is explicit, but unresolved local versions must never select a winner.
     for name in sorted(set().union(*(set(c) for c in catalogs))):
         versions = {twin.digest(c[name]) for c in catalogs if name in c}
         if len(versions) > 1:
@@ -176,36 +194,45 @@ def pull():
     with tempfile.TemporaryDirectory(prefix="orchestrator-restore-") as temp:
         staged = Path(temp)
         skills = twin.catalog(H / "agents/skills")
-        # Decode complete skill folders before moving any live content.
+        installs = []
         for name, source in skills.items():
             for file, relative in files(source):
-                target = staged / name / relative
+                target = staged / "skills" / name / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(dec(file.read_bytes(), file))
                 shutil.copymode(file, target)
-        for name in skills:
-            for root in roots:
-                backup_path(root / name, backup)
             for root in roots[1:]:
-                root.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(staged / name, root / name)
-            roots[0].mkdir(parents=True, exist_ok=True)
-            (roots[0] / name).symlink_to(roots[1] / name, target_is_directory=True)
+                installs.append((staged / "skills" / name, root / name))
+            alias = staged / "aliases" / name
+            alias.parent.mkdir(parents=True, exist_ok=True)
+            alias.symlink_to(roots[1] / name)
+            installs.append((alias, roots[0] / name))
+        contracts = {p.name: p.read_text() for p in (HOME / ".agents/agent-definitions").glob("*.md")}
         for kind, local, source in changes:
             if source == H / "claude/hooks.json" or H / "agents/skills" in source.parents:
                 continue
             if kind in ("changed", "repo-only"):
-                data = dec(source.read_bytes(), source)
-                backup_path(local, backup)
-                local.parent.mkdir(parents=True, exist_ok=True)
-                local.write_bytes(data)
-                shutil.copymode(source, local)
-            # A restore does not delete unrelated local-only files.
+                target = staged / "files" / local.relative_to(HOME)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(dec(source.read_bytes(), source))
+                shutil.copymode(source, target)
+                installs.append((target, local))
+            if source.parent == H / "agents/agent-definitions" and source.exists():
+                contracts[source.name] = dec(source.read_bytes(), source).decode()
+        # Validate every contract and stage all adapters before changing live paths.
+        adapters = adapter_payloads(contracts)
+        for relative, content in adapters.items():
+            target = staged / "adapters" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+            installs.append((target, HOME / relative))
+        print(f"Restore backup/recovery location: {backup}", flush=True)
+        for source, target in installs:
+            install_path(source, target, backup)
     result, code = twin.reconcile(HOME, apply=True)
     if code:
         raise SystemExit(json.dumps(result))
     link_policy()
-    render()
     print(f"pull done; replaced content backed up in {backup}; hooks require manual merge")
 
 
@@ -233,22 +260,41 @@ def front(text):
     return fm, body
 
 
-def render():
+def adapter_payloads(contracts):
     sk = str(HOME / ".agents/skills")
-    ca, cx = HOME / ".claude/agents", HOME / ".codex/agents"
-    ca.mkdir(parents=True, exist_ok=True); cx.mkdir(parents=True, exist_ok=True)
-    for src in sorted((HOME / ".agents/agent-definitions").glob("*.md")):
-        text = src.read_text().replace("{{SKILLS}}", sk)
-        (ca / src.name).write_text(text)
+    payloads = {}
+    for filename, raw in sorted(contracts.items()):
+        text = raw.replace("{{SKILLS}}", sk)
         fm, body = front(text)
+        if not fm.get("name") or not fm.get("description"):
+            raise ValueError(f"Invalid agent contract: {filename}: name and description required")
         out = ["# Generated from a canonical contract; edit the source, then render again.",
                f'name = {json.dumps(fm["name"].replace("-", "_"))}',
                f'description = {json.dumps(fm["description"])}',
                f"developer_instructions = {json.dumps(body)}"]
-        for s in fm.get("skills_list", []):
-            out += ["", "[[skills.config]]", f'path = "{sk}/{s}/SKILL.md"', "enabled = true"]
-        (cx / (src.stem + ".toml")).write_text("\n".join(out) + "\n")
-    print("rendered adapters for", len(list((HOME / ".agents/agent-definitions").glob("*.md"))), "agents")
+        for skill in fm.get("skills_list", []):
+            out += ["", "[[skills.config]]", f'path = {json.dumps(sk + "/" + skill + "/SKILL.md")}', "enabled = true"]
+        payloads[Path(".claude/agents") / filename] = text
+        payloads[Path(".codex/agents") / (Path(filename).stem + ".toml")] = "\n".join(out) + "\n"
+    return payloads
+
+
+def render():
+    validate_local_roots()
+    contracts = {p.name: p.read_text() for p in (HOME / ".agents/agent-definitions").glob("*.md")}
+    payloads = adapter_payloads(contracts)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup = HOME / ".agents-sync-backup" / ("render-" + stamp)
+    with tempfile.TemporaryDirectory(prefix="orchestrator-render-") as temp:
+        staged = Path(temp)
+        for relative, content in payloads.items():
+            target = staged / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        print(f"Render backup/recovery location: {backup}", flush=True)
+        for relative in payloads:
+            install_path(staged / relative, HOME / relative, backup)
+    print("rendered adapters for", len(contracts), "agents")
 
 
 def diagram():
