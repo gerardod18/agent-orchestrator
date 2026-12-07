@@ -1,0 +1,4 @@
+interface:
+  display_name: "UI UX Pro Max"
+policy:
+  allow_implicit_invocation: false

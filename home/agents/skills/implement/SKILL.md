@@ -47,7 +47,7 @@ After the tests pass, small behavior-preserving cleanups of the code you just wr
 
 Pattern self-check (cheap, before review): read `~/.agents/skills/code-review/references/defect-patterns.md` and, for each pattern whose cues appear in your diff, try its "break it with" cases against your code. Fix what breaks. This is authoring discipline, not a review; the independent pass is separate.
 
-Before reporting: for each defect you fixed, search for the same root cause at other call sites and in sibling implementations, and fix or list them. Run typecheck regularly, single test files regularly, and the full agreed gate once at the end. Report exact changed paths, commands with exit codes, seams covered, the invariant-to-test mapping, and anything not verified.
+Before reporting: for each defect you fixed, search for the same root cause at other call sites and in sibling implementations, and fix or list them. Run typecheck regularly, single test files regularly, and the full agreed gate once at the end. When the repo profile has a `quality` block, run the quality gate from `~/.agents/skills/review-loop/SKILL.md` on the changed files after the full gate and fix what it reports. Report exact changed paths, commands with exit codes, seams covered, the invariant-to-test mapping, and anything not verified.
 
 ## 5. Hand-off
 
